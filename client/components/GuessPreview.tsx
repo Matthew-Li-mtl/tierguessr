@@ -4,24 +4,32 @@ import type { GuessRecord, Item, Prompt, TierResult } from '../../shared/types.j
 import { percent } from '../pages/Home.js';
 import Tile from './Tile.js';
 
-// A tier's result: a see-through gray fill as wide as the share of its items that are right,
-// and that share as text on the right. Empty tiers show nothing. Also used by the main tier list.
+// The number of tiles a tier shows: one per community item (placed ones plus blanks),
+// or more if the guess put extra items there.
+export function tileCount(result: TierResult): number {
+  return Math.max(result.total, result.placed);
+}
+
+// A tier's result: "correct / tiles", counting blank tiles, and a see-through gray fill
+// as wide as that fraction. Also used by the main tier list.
 export function TierShare(props: { result: TierResult | undefined; tierName: string }) {
   const { result, tierName } = props;
-  if (!result || result.placed === 0) return null;
-  const share = result.correct / result.placed;
+  if (!hasShare(result)) return null;
+  const tiles = tileCount(result);
   return (
     <>
-      <span className="tier-fill" style={{ width: `${share * 100}%` }} aria-hidden="true" />
-      <span className="tier-share" aria-label={`${result.correct} of ${result.placed} correct in tier ${tierName}`}>
-        {Math.round(share * 100)}%
+      <span className="tier-fill" style={{ width: `${(result.correct / tiles) * 100}%` }} aria-hidden="true" />
+      <span className="tier-share" aria-label={`${result.correct} of ${tiles} right in tier ${tierName}`}>
+        {result.correct} / {tiles}
       </span>
     </>
   );
 }
 
-export function hasShare(result: TierResult | undefined): boolean {
-  return Boolean(result && result.placed > 0);
+// Guesses saved in a guest's browser before `total` existed have no total, so they show nothing.
+// A tier with no community items and no guessed items has nothing to show either.
+export function hasShare(result: TierResult | undefined): result is TierResult {
+  return Boolean(result && typeof result.total === 'number' && tileCount(result) > 0);
 }
 
 export default function GuessPreview(props: { prompt: Prompt; guess: GuessRecord }) {
@@ -44,6 +52,10 @@ export default function GuessPreview(props: { prompt: Prompt; guess: GuessRecord
                   <div className="tile" key={item.slug}>
                     <Tile item={item} />
                   </div>
+                ))}
+                {/* The same blanks as the main tier list, for the community's items this guess put elsewhere. */}
+                {Array.from({ length: Math.max(0, (prompt.tierSizes?.[index] ?? 0) - items.length) }, (_unused, blank) => (
+                  <div key={`blank-${blank}`} className="tile placeholder" aria-hidden="true" />
                 ))}
               </div>
             </div>

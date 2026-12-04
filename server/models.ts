@@ -26,6 +26,7 @@ const promptSchema = new Schema({
   tiers: { type: [String], required: true }, // tier names, best first
   items: { type: [itemSchema], required: true },
   source: { label: String, url: String }, // credit for the community ranking
+  recycled: { type: Boolean, default: false }, // true for a copy of an earlier list, made on a day with none scheduled
   author: { name: String, url: String }, // credit for whoever made the original template
 });
 export const Prompt = mongoose.model('Prompt', promptSchema);

@@ -30,7 +30,7 @@ Each approved day is one JSON file, named after its date, such as `2026-12-01.js
 }
 ```
 
-- `tiers`: 2 to 10 names, best first.
+- `tiers`: 2 to 10 names, best first. Leave out any tier the community left empty, so nobody tries to put items there.
 - `tier` on each item: the answer, which is the community's tier for that item, counting from `0` at the top. It is never sent to the browser.
 - `source`: credits the community ranking. It is shown under the list on the page.
 - `author`: optional. Credits whoever made the original tier list template, on the line below `source`.

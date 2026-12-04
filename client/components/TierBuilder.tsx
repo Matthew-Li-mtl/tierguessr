@@ -24,11 +24,25 @@ function loadRows(prompt: Prompt): Rows {
     const sameRows = Object.keys(saved).sort().join() === Object.keys(emptyRows(prompt)).sort().join();
     const savedSlugs = Object.values(saved).flat().sort();
     const slugs = prompt.items.map((item) => item.slug).sort();
-    if (sameRows && savedSlugs.join() === slugs.join()) return saved;
+    if (sameRows && savedSlugs.join() === slugs.join()) {
+      // Progress saved before tiers had a size limit may overfill one; send the extras back to unranked.
+      prompt.tiers.forEach((_name, index) => {
+        const size = prompt.tierSizes?.[index] ?? Infinity;
+        saved.unranked.push(...saved[index].splice(size));
+      });
+      return saved;
+    }
   } catch {
     // Nothing saved yet, or storage is unavailable.
   }
   return emptyRows(prompt);
+}
+
+// What a full tier says when it refuses an item.
+function tierFullMessage(size: number): string {
+  if (size === 0) return 'There are no items in this tier.';
+  if (size === 1) return 'There is only 1 item in this tier.';
+  return `There are only ${size} items in this tier.`;
 }
 
 export default function TierBuilder(props: {
@@ -43,6 +57,20 @@ export default function TierBuilder(props: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [previewing, setPreviewing] = useState<number | null>(null); // guess number shown read-only below
+  const [fullTier, setFullTier] = useState<string | null>(null); // the tier that just refused an item
+
+  // The "only N items" message fades after a few seconds. The cleanup cancels the timer if
+  // another full tier is hit first, so each message gets its full time.
+  useEffect(() => {
+    if (fullTier === null) return;
+    const timer = setTimeout(() => setFullTier(null), 3000);
+    return () => clearTimeout(timer);
+  }, [fullTier]);
+
+  // How many items a row may hold: the community's count for a tier, and no limit for unranked.
+  function capacityOf(row: string): number {
+    return row === 'unranked' ? Infinity : (prompt.tierSizes?.[Number(row)] ?? Infinity);
+  }
 
   // Saved after every change. The guess stays after checking it, so the next attempt can start from it.
   useEffect(() => {
@@ -54,9 +82,19 @@ export default function TierBuilder(props: {
   }, [rows, prompt.day]);
 
   // Takes a tile out of its row and puts it in the target row, before `beforeSlug` if given.
+  // A full tier refuses new items, but its own items can still be reordered within it.
+  // A refused tile stays selected, so it can be tapped straight into another tier.
   function move(slug: string, target: string, beforeSlug?: string) {
+    if (slug === beforeSlug) {
+      setSelected(null);
+      return;
+    }
+    if (!rows[target].includes(slug) && rows[target].length >= capacityOf(target)) {
+      setFullTier(target);
+      return;
+    }
     setSelected(null);
-    if (slug === beforeSlug) return;
+    setFullTier(null);
     setRows((current) => {
       const next: Rows = {};
       for (const name of Object.keys(current)) {
@@ -68,14 +106,39 @@ export default function TierBuilder(props: {
     });
   }
 
-  function handleDrop(event: DragEvent, target: string, beforeSlug?: string) {
-    event.preventDefault();
-    event.stopPropagation();
-    move(event.dataTransfer.getData('text/plain'), target, beforeSlug);
+  // Swaps two tiles: each takes the other's row and position. No row changes size,
+  // so a swap is allowed even between two full tiers.
+  function swap(a: string, b: string) {
+    setSelected(null);
+    setFullTier(null);
+    if (a === b) return;
+    setRows((current) => {
+      const next: Rows = {};
+      for (const name of Object.keys(current)) next[name] = [...current[name]];
+      const rowA = Object.keys(next).find((name) => next[name].includes(a));
+      const rowB = Object.keys(next).find((name) => next[name].includes(b));
+      if (rowA === undefined || rowB === undefined) return current;
+      const indexA = next[rowA].indexOf(a);
+      const indexB = next[rowB].indexOf(b);
+      next[rowA][indexA] = b;
+      next[rowB][indexB] = a;
+      return next;
+    });
   }
 
-  function handleTileClick(slug: string, row: string) {
-    if (selected && selected !== slug) move(selected, row, slug);
+  // Dropped on another tile: the two swap. Dropped on a row's empty space: the tile moves to the end of it.
+  function handleDrop(event: DragEvent, target: string, onSlug?: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    const dragged = event.dataTransfer.getData('text/plain');
+    if (onSlug) swap(dragged, onSlug);
+    else move(dragged, target);
+  }
+
+  // Tapping one tile and then another swaps them, the same as dragging one onto the other.
+  // Tapping the selected tile again unselects it.
+  function handleTileClick(slug: string) {
+    if (selected && selected !== slug) swap(selected, slug);
     else setSelected(selected === slug ? null : slug);
   }
 
@@ -114,11 +177,14 @@ export default function TierBuilder(props: {
           aria-pressed={selected === slug}
           onDragStart={(event) => event.dataTransfer.setData('text/plain', slug)}
           onDrop={(event) => handleDrop(event, row, slug)}
-          onClick={() => handleTileClick(slug, row)}
+          onClick={(event) => {
+            event.stopPropagation(); // otherwise the tier's own click handler also runs, and moves the tile to the end
+            handleTileClick(slug);
+          }}
           onKeyDown={(event: KeyboardEvent) => {
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
-              handleTileClick(slug, row);
+              handleTileClick(slug);
             }
           }}
         >
@@ -148,8 +214,11 @@ export default function TierBuilder(props: {
     <section>
       <div className="tiers">
         {prompt.tiers.map((name, index) => {
-          // Of the items in this tier, the share the community also put here. Empty tiers show nothing.
+          // How many of the community's items in this tier the guess also put here, out of all of them.
           const result = shown?.tierResults?.[index];
+          // Blank tiles show how many items the community put in this tier. Each item placed here
+          // takes the place of one blank; a tier with more items than that simply has no blanks left.
+          const blanks = Math.max(0, (prompt.tierSizes?.[index] ?? 0) - rows[index].length);
           return (
             <div
               className="tier"
@@ -160,7 +229,7 @@ export default function TierBuilder(props: {
               {/* Colors go by position, so the top tier is always red whatever it is called. */}
               <button
                 className={`tier-label tier-${index}${name.length > 3 ? ' long' : ''}`}
-                aria-label={`Move selected item to tier ${name}`}
+                aria-label={`Move selected item to tier ${name}, which holds ${prompt.tierSizes?.[index] ?? 0} items`}
                 onClick={() => selected && move(selected, String(index))}
               >
                 {name}
@@ -170,7 +239,15 @@ export default function TierBuilder(props: {
                 onClick={() => selected && move(selected, String(index))}
               >
                 <TierShare result={result} tierName={name} />
+                {fullTier === String(index) && (
+                  <span className="tier-full" role="status">
+                    {tierFullMessage(prompt.tierSizes?.[index] ?? 0)}
+                  </span>
+                )}
                 {renderTiles(String(index))}
+                {Array.from({ length: blanks }, (_unused, blank) => (
+                  <div key={`blank-${blank}`} className="tile placeholder" aria-hidden="true" />
+                ))}
               </div>
             </div>
           );

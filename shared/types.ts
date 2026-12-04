@@ -4,6 +4,9 @@
 export const MIN_TIERS = 2;
 export const MAX_TIERS = 10;
 
+// A list has at most this many items, so a day's game stays quick to play.
+export const MAX_ITEMS = 12;
+
 export interface Item {
   slug: string;
   label: string;
@@ -17,6 +20,9 @@ export interface Prompt {
   day: string;
   title: string;
   tiers: string[]; // tier names, best first, such as ["S", "A", "B", "C", "D"]
+  // How many items the community put in each tier, in tier order, such as [3, 4, 3, 0, 0].
+  // Only the counts: which item goes where stays on the server.
+  tierSizes: number[];
   items: Item[];
   source?: { label: string; url: string }; // where the community ranking came from
   author?: { name: string; url: string }; // who made the original tier list template
@@ -43,20 +49,21 @@ export function scoreGuess(guess: Placements, answer: Placements, tierCount: num
   return { points, maxPoints, accuracy: maxPoints === 0 ? 0 : points / maxPoints };
 }
 
-// How one tier of a guess did: of the items placed in it, how many the community also put there.
+// How one tier of a guess did: how many of the community's items in it the guess also put there.
 export interface TierResult {
-  correct: number;
-  placed: number;
+  correct: number; // items the guess and the community both put in this tier
+  placed: number; // items the guess put in this tier; 0 means no feedback is shown
+  total: number; // items the community put in this tier
 }
 
-// One result per tier, in tier order. Example: 5 items placed in A, 4 of them A in the answer,
-// gives { correct: 4, placed: 5 }, shown as 80%.
+// One result per tier, in tier order. Example: the community put 6 items in A, and the guess
+// put 5 items in A, 2 of them among those 6. That gives { correct: 2, placed: 5, total: 6 }, shown as "2 / 6".
 export function tierResults(guess: Placements, answer: Placements, tierCount: number): TierResult[] {
-  const results = Array.from({ length: tierCount }, () => ({ correct: 0, placed: 0 }));
+  const results = Array.from({ length: tierCount }, () => ({ correct: 0, placed: 0, total: 0 }));
   for (const slug of Object.keys(answer)) {
-    const tier = guess[slug];
-    results[tier].placed += 1;
-    if (tier === answer[slug]) results[tier].correct += 1;
+    results[guess[slug]].placed += 1;
+    results[answer[slug]].total += 1;
+    if (guess[slug] === answer[slug]) results[answer[slug]].correct += 1;
   }
   return results;
 }

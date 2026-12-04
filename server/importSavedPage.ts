@@ -6,7 +6,7 @@
 // Writes prompts/drafts/<template>.json, for you to review before publishing.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
-import { MAX_TIERS, MIN_TIERS } from '../shared/types.js';
+import { MAX_ITEMS, MAX_TIERS, MIN_TIERS } from '../shared/types.js';
 
 function fail(message: string): never {
   console.error(message);
@@ -148,6 +148,9 @@ writeFileSync(out, JSON.stringify(draft, null, 2) + '\n');
 console.log(`Wrote ${out}: "${title}", ${tiers.length} tiers, ${items.length} items.`);
 tiers.forEach((name, index) => console.log(`  ${name || '(no name)'}: ${placedRows[index].length} items`));
 console.log(author ? `  Template by ${author.name}` : '  No template author: give the Create page as a second file to add one.');
+if (items.length > MAX_ITEMS) {
+  console.log(`${items.length} items: publishing allows at most ${MAX_ITEMS}, so keep the best-known ${MAX_ITEMS} before publishing.`);
+}
 const unnamed = items.filter((item) => !item.label).length;
 if (unnamed) console.log(`${unnamed} items have no name: their names are only inside the pictures. Fill in each "label".`);
 if (unplaced.length) console.log(`${unplaced.length} items were left unranked by the community and are not included.`);

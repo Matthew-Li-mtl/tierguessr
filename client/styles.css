@@ -177,15 +177,15 @@ button.tier-label {
   border: 1px solid var(--line);
 }
 
-/* After a check: a see-through gray fill as wide as the share of this tier's items that are right,
-   and that share as text on the right. The fill lies over the tiles, because tiles would hide
-   a fill drawn behind them; pointer-events: none lets taps and drags reach the tiles underneath. */
+/* After a check: "right / community total" on the right, and a see-through gray fill as wide as
+   that fraction. The fill lies over the tiles, because tiles would hide a fill drawn behind them;
+   pointer-events: none lets taps and drags reach the tiles underneath. */
 .tier-items {
   position: relative;
 }
 
 .tier-items.scored {
-  padding-right: 52px; /* keeps tiles clear of the percentage */
+  padding-right: 68px; /* keeps tiles clear of the "10 / 10" */
 }
 
 .tier-fill {
@@ -193,6 +193,22 @@ button.tier-label {
   inset: 0 auto 0 0;
   z-index: 2;
   background: rgba(200, 200, 190, 0.3);
+  pointer-events: none;
+}
+
+/* Shown for a few seconds when a full tier refuses an item: just left of where "correct / tiles" goes. */
+.tier-full {
+  position: absolute;
+  top: 50%;
+  right: 64px;
+  z-index: 2;
+  max-width: calc(100% - 72px);
+  padding: 4px 8px;
+  transform: translateY(-50%);
+  background: var(--background);
+  border: 1px solid var(--error);
+  color: var(--text);
+  font-size: 13px;
   pointer-events: none;
 }
 
@@ -222,6 +238,12 @@ button.tier-label {
 
 .tile.selected {
   outline: 3px solid var(--primary);
+}
+
+/* A blank tile: holds the place of one item the community put in this tier. */
+.tile.placeholder {
+  border: 1px dashed var(--muted);
+  background: transparent;
 }
 
 .tile img {

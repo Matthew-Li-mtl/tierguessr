@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import {
   MAX_GUESSES,
+  MAX_ITEMS,
   MIN_TIERS,
   scoreGuess,
   tierResults,
@@ -31,6 +32,7 @@ function toPromptView(prompt: any): PromptView {
     day: prompt.day,
     title: prompt.title,
     tiers: prompt.tiers,
+    tierSizes: tierSizesOf(prompt),
     items: prompt.items.map(({ slug, label, imageUrl, credit, creditUrl }: Item) => ({
       slug,
       label,
@@ -66,6 +68,45 @@ function isPlayable(prompt: any): boolean {
   );
 }
 
+// Today's list. If none was scheduled, an earlier list is shown again (see recycle()).
+async function promptForToday(day: string) {
+  const scheduled = await Prompt.findOne({ day }).lean();
+  if (scheduled) return isPlayable(scheduled) ? scheduled : null;
+  return recycle(day);
+}
+
+// Picks the earlier list that was shown least recently, and saves a copy of it as this day's list,
+// so the rest of the day (and every guess) uses that same copy. Lists are told apart by title, so
+// a list shown on several days counts once. Only playable lists of at most MAX_ITEMS items take part.
+// Returns null when there is nothing to recycle yet.
+async function recycle(day: string) {
+  const earlier = await Prompt.find({ day: { $lt: day } }).sort({ day: 1 }).lean();
+  const lastShown = new Map<string, string>(); // title -> the latest day it was shown
+  const latestUsable = new Map<string, any>(); // title -> its latest version that can be recycled
+  for (const prompt of earlier) {
+    lastShown.set(prompt.title, prompt.day);
+    if (isPlayable(prompt) && prompt.items.length <= MAX_ITEMS) latestUsable.set(prompt.title, prompt);
+  }
+  const titles = [...latestUsable.keys()].sort(
+    (a, b) => lastShown.get(a)!.localeCompare(lastShown.get(b)!) || a.localeCompare(b),
+  );
+  if (titles.length === 0) return null;
+
+  const { title, tiers, items, source, author } = latestUsable.get(titles[0]);
+  try {
+    // $setOnInsert writes only if this day has no list yet. Two first visits at once may both
+    // try; the unique index on day refuses the second, and both then read the same copy.
+    await Prompt.updateOne(
+      { day },
+      { $setOnInsert: { day, title, tiers, items, source, author, recycled: true } },
+      { upsert: true },
+    );
+  } catch (error: any) {
+    if (error.code !== 11000) throw error;
+  }
+  return Prompt.findOne({ day }).lean();
+}
+
 // The answer: item slug -> the community's tier.
 function answerOf(prompt: any): Placements {
   return Object.fromEntries(prompt.items.map((item: any) => [item.slug, item.tier]));
@@ -94,22 +135,32 @@ async function guessesToday(userId: string | undefined, prompt: any): Promise<Gu
 
 // A guess must place every item of today's list exactly once, in a tier that exists.
 // Partial guesses are refused because the score compares every item.
-function isValidGuess(placements: any, slugs: string[], tierCount: number): placements is Placements {
+// No tier may hold more items than the community put there, which the page also enforces.
+// Since every item must be placed, a valid guess fills every tier exactly.
+function isValidGuess(placements: any, slugs: string[], tierSizes: number[]): placements is Placements {
   if (typeof placements !== 'object' || placements === null || Array.isArray(placements)) return false;
   const keys = Object.keys(placements);
-  return (
+  const valid =
     keys.length === slugs.length &&
     slugs.every((slug) => Number.isInteger(placements[slug])) &&
-    slugs.every((slug) => placements[slug] >= 0 && placements[slug] < tierCount)
-  );
+    slugs.every((slug) => placements[slug] >= 0 && placements[slug] < tierSizes.length);
+  if (!valid) return false;
+  const used = tierSizes.map(() => 0);
+  for (const slug of slugs) used[placements[slug]] += 1;
+  return used.every((count, tier) => count <= tierSizes[tier]);
+}
+
+// How many items the community put in each tier, in tier order.
+function tierSizesOf(prompt: any): number[] {
+  return prompt.tiers.map((_name: string, index: number) => prompt.items.filter((item: any) => item.tier === index).length);
 }
 
 router.get('/today', readUser, async (req, res) => {
   const day = today();
-  const prompt = await Prompt.findOne({ day }).lean();
+  const prompt = await promptForToday(day);
   const response: TodayResponse = {
     day,
-    prompt: isPlayable(prompt) ? toPromptView(prompt) : null,
+    prompt: prompt && toPromptView(prompt),
     guesses: await guessesToday(req.user?.id, prompt),
   };
   res.json(response);
@@ -126,15 +177,15 @@ router.post('/guesses', rateLimit('guess', 120, ONE_HOUR), readUser, async (req,
     res.status(409).json({ error: 'A new tier list has started. Please reload the page.' });
     return;
   }
-  const prompt = await Prompt.findOne({ day }).lean();
-  if (!prompt || !isPlayable(prompt)) {
+  const prompt = await promptForToday(day);
+  if (!prompt) {
     res.status(404).json({ error: 'There is no tier list today.' });
     return;
   }
   const placements = req.body?.placements;
   const slugs = prompt.items.map((item) => item.slug);
-  if (!isValidGuess(placements, slugs, prompt.tiers.length)) {
-    res.status(400).json({ error: 'Place every item in a tier before checking your guess.' });
+  if (!isValidGuess(placements, slugs, tierSizesOf(prompt))) {
+    res.status(400).json({ error: 'Place every item in a tier, without more items in a tier than it holds.' });
     return;
   }
 
